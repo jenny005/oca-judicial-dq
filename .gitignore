@@ -1,0 +1,19 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.venv/
+
+# Generated artefacts
+out/
+site/
+data/raw/
+
+# Real data drops are not committed by default (public aggregate data only, but keep the repo small)
+data/incoming/*
+!data/incoming/.gitkeep
+build/
+dist/

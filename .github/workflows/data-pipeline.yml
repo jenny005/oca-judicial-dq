@@ -1,0 +1,78 @@
+name: Data pipeline
+
+# Pipeline B - data reliability. Runs on a schedule and whenever a new data file lands in data/incoming/.
+# A failing quality gate opens an issue with the exception report and fails the run (nothing is published).
+on:
+  schedule:
+    - cron: "17 11 * * 1-5" # 11:17 UTC on weekdays (05:17 US Central standard time)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["data/incoming/**"]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+
+      - name: Find new data
+        id: find
+        run: |
+          shopt -s nullglob
+          files=(data/incoming/*.csv data/incoming/*.xlsx)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No data in data/incoming/ - nothing to validate." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "file=${files[0]}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Extract, transform, validate (strict quality gate)
+        id: gate
+        if: steps.find.outputs.found == 'true'
+        run: |
+          set +e
+          ojdq run --input "${{ steps.find.outputs.file }}" --ref-dir data/reference \
+            --label "OCA public data" --gate strict
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Publish run summary
+        if: always() && steps.gate.outcome != 'skipped'
+        run: cat out/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep exception report, audit log and Power BI exports
+        if: always() && steps.gate.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-quality-run
+          path: |
+            out/report.md
+            out/facts.json
+            out/audit_log.jsonl
+            out/powerbi
+            site
+
+      - name: Notify reviewers when the gate fails
+        if: steps.gate.outputs.code == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Data quality gate failed: $(date -u +%F)" \
+            --body-file out/report.md
+
+      - name: Fail the run if the gate failed
+        if: steps.gate.outputs.code != '' && steps.gate.outputs.code != '0'
+        run: exit 1

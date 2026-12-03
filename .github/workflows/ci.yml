@@ -1,0 +1,99 @@
+name: CI
+
+# Pipeline A - software reliability. Runs on every push and pull request.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check .
+      - name: Ruff format
+        run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - name: Unit, integration and data-quality tests (coverage floor in pyproject)
+        run: pytest --cov --cov-report=term-missing --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        if: matrix.python-version == '3.12'
+        with:
+          name: coverage-xml
+          path: coverage.xml
+
+  quality-gate-selftest:
+    # Proves the data-quality gate itself works: it must BLOCK defective data and ADMIT clean data.
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: Gate must block defective synthetic data
+        run: |
+          ojdq synth --out data/raw/dirty.csv --ref-dir data/ref_dirty --ledger data/raw/ledger.csv
+          set +e
+          ojdq run --input data/raw/dirty.csv --ref-dir data/ref_dirty --db out/dirty.db \
+            --site site_dirty --out out_dirty --label "synthetic demo" --gate strict
+          code=$?
+          set -e
+          echo "strict gate exit code on defective data: $code"
+          test "$code" -eq 2
+      - name: Gate must admit clean synthetic data
+        run: |
+          ojdq synth --no-defects --out data/raw/clean.csv --ref-dir data/ref_clean
+          ojdq run --input data/raw/clean.csv --ref-dir data/ref_clean --db out/clean.db \
+            --site site_clean --out out_clean --label "synthetic clean" --gate strict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-report-and-powerbi-exports
+          path: |
+            site_dirty
+            out_dirty/report.md
+            out_dirty/powerbi
+
+  docker:
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t ojdq:ci .
+      - name: Smoke-test image
+        run: docker run --rm ojdq:ci rules

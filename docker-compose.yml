@@ -1,0 +1,36 @@
+# Local run of the whole system:  docker compose up --build   then open http://localhost:8080
+# Uses SYNTHETIC data. To use real data, mount your files over ./data/incoming and ./data/reference.
+services:
+  synth:
+    build: .
+    command: ["synth", "--out", "/data/raw/activity.csv", "--ref-dir", "/data/reference_demo", "--ledger", "/data/raw/ledger.csv"]
+    volumes:
+      - ./data:/data
+
+  pipeline:
+    build: .
+    depends_on:
+      synth:
+        condition: service_completed_successfully
+    command:
+      - run
+      - --input=/data/raw/activity.csv
+      - --ref-dir=/data/reference_demo
+      - --db=/work/out/ojdq.db
+      - --site=/work/site
+      - --out=/work/out
+      - --label=synthetic demo
+      - --gate=report-only
+    volumes:
+      - ./data:/data
+      - ./work:/work
+
+  site:
+    image: nginx:alpine
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    ports:
+      - "8080:80"
+    volumes:
+      - ./work/site:/usr/share/nginx/html:ro
