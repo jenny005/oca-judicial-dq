@@ -46,7 +46,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Unit, integration and data-quality tests (coverage floor in pyproject)
         run: pytest --cov --cov-report=term-missing --cov-report=xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.python-version == '3.12'
         with:
           name: coverage-xml
@@ -79,7 +79,7 @@ jobs:
           ojdq synth --no-defects --out data/raw/clean.csv --ref-dir data/ref_clean
           ojdq run --input data/raw/clean.csv --ref-dir data/ref_clean --db out/clean.db \
             --site site_clean --out out_clean --label "synthetic clean" --gate strict
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: demo-report-and-powerbi-exports
           path: |
